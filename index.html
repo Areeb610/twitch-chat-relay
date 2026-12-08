@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chat</title>
+    <style>
+      :root {
+        --bg: #0e0e10;
+        --panel: #18181b;
+        --line-hover: #1f1f23;
+        --border: #2a2a2f;
+        --text: #efeff1;
+        --muted: #8b8b95;
+        --accent: #9147ff;
+        --ok: #2ecc71;
+        --warn: #f5a524;
+        --bad: #ff5c5c;
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.55 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+        flex-wrap: wrap;
+      }
+      #pick {
+        display: flex;
+        align-items: center;
+        flex: 1;
+        min-width: 220px;
+        max-width: 420px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      #pick:focus-within { border-color: var(--accent); }
+      #pick .hash { padding: 0 2px 0 12px; color: var(--muted); }
+      #channel {
+        flex: 1;
+        min-width: 0;
+        padding: 8px 8px 8px 2px;
+        background: transparent;
+        border: 0;
+        outline: 0;
+        color: var(--text);
+        font: inherit;
+      }
+      #pick button {
+        padding: 8px 14px;
+        border: 0;
+        background: var(--accent);
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #pick button:hover { filter: brightness(1.1); }
+
+      #status {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      #status .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+      #status.live .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+      #status.wait .dot { background: var(--warn); }
+      #status.error .dot { background: var(--bad); }
+      #status.error { color: var(--bad); }
+
+      #wrap { position: relative; flex: 1; min-height: 0; }
+      #chat {
+        height: 100%;
+        overflow-y: auto;
+        padding: 8px 0;
+      }
+      .line {
+        padding: 3px 14px;
+        overflow-wrap: anywhere;
+      }
+      .line:hover { background: var(--line-hover); }
+      .time {
+        color: var(--muted);
+        font-size: 11px;
+        margin-right: 6px;
+        font-variant-numeric: tabular-nums;
+      }
+      .badge {
+        width: 18px;
+        height: 18px;
+        vertical-align: middle;
+        margin-right: 3px;
+        position: relative;
+        top: -1px;
+      }
+      .name { font-weight: 700; }
+      .note {
+        padding: 6px 14px;
+        color: var(--muted);
+        font-size: 12px;
+        text-align: center;
+      }
+
+      #empty {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: var(--muted);
+        text-align: center;
+        padding: 20px;
+      }
+      #jump {
+        position: absolute;
+        left: 50%;
+        bottom: 14px;
+        transform: translateX(-50%);
+        padding: 6px 14px;
+        border: 0;
+        border-radius: 999px;
+        background: var(--accent);
+        color: #fff;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        box-shadow: 0 4px 14px #0008;
+      }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <form id="pick">
+        <span class="hash">#</span>
+        <input id="channel" placeholder="channel name" autocomplete="off" spellcheck="false" />
+        <button type="submit">Watch</button>
+      </form>
+      <div id="status"><span class="dot"></span><span id="status-text">pick a channel</span></div>
+    </header>
+
+    <div id="wrap">
+      <div id="chat"></div>
+      <div id="empty">Type a Twitch channel above to start reading its chat.</div>
+      <button id="jump" hidden>New messages ↓</button>
+    </div>
+
+    <script>
+      const POLL_MS = 1500;
+      const MAX_LINES = 300;
+      // For users who never picked a color: same name -> same color, like Twitch does.
+      const DEFAULT_COLORS = [
+        "#FF4A4A", "#4A7CFF", "#2ECC71", "#B22222", "#FF7F50", "#9ACD32", "#FF4500",
+        "#2E8B57", "#DAA520", "#D2691E", "#5F9EA0", "#1E90FF", "#FF69B4", "#8A2BE2", "#00FF7F",
+      ];
+
+      const chat = document.getElementById("chat");
+      const empty = document.getElementById("empty");
+      const jump = document.getElementById("jump");
+      const form = document.getElementById("pick");
+      const input = document.getElementById("channel");
+      const statusEl = document.getElementById("status");
+      const statusText = document.getElementById("status-text");
+
+      let channel = "";
+      let lastId = 0;
+      let bootId = null; // which server run our lastId belongs to
+      let gen = 0;       // bumps on every channel switch, so old polls stop
+      let timer = null;
+
+      function setStatus(text, kind) {
+        statusText.textContent = text;
+        statusEl.className = kind;
+      }
+
+      function colorFor(name) {
+        let h = 0;
+        for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) | 0;
+        return DEFAULT_COLORS[Math.abs(h) % DEFAULT_COLORS.length];
+      }
+
+      function nearBottom() {
+        return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
+      }
+      function scrollToBottom() {
+        chat.scrollTop = chat.scrollHeight;
+        jump.hidden = true;
+      }
+
+      function addNote(text) {
+        const note = document.createElement("div");
+        note.className = "note";
+        note.textContent = text;
+        chat.appendChild(note);
+      }
+
+      function addLine(msg) {
+        const line = document.createElement("div");
+        line.className = "line";
+
+        const ts = Number(msg["tmi-sent-ts"]);
+        if (ts) {
+          const time = document.createElement("span");
+          time.className = "time";
+          time.textContent = new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          line.appendChild(time);
+        }
+
+        for (const url of msg.badge_urls || []) {
+          const img = document.createElement("img");
+          img.className = "badge";
+          img.src = url;
+          img.alt = "";
+          line.appendChild(img);
+        }
+
+        const name = document.createElement("span");
+        name.className = "name";
+        name.style.color = msg.color || colorFor(msg["display-name"] || "");
+        name.textContent = msg["display-name"];
+
+        // textContent / append(string), never innerHTML: chat text is untrusted
+        line.append(name, ": " + msg.text);
+        chat.appendChild(line);
+
+        while (chat.children.length > MAX_LINES) chat.firstChild.remove();
+      }
+
+      async function poll(myGen) {
+        let again = true;
+        try {
+          const res = await fetch(
+            `/messages?channel=${encodeURIComponent(channel)}&since=${lastId}`,
+            { cache: "no-store", signal: AbortSignal.timeout(5000) } // don't hang on a bad connection
+          );
+          if (myGen !== gen) return; // switched channel while waiting
+
+          if (res.status === 400 || res.status === 404) {
+            const body = await res.json().catch(() => ({}));
+            setStatus(body.detail || "channel not found", "error");
+            again = false; // retrying won't help until the name changes
+            return;
+          }
+          if (!res.ok) throw new Error(res.status);
+
+          const { boot, messages } = await res.json();
+          if (myGen !== gen) return;
+
+          // Server restarted -> its IDs started over at 1. Reset and refetch from 0.
+          if (bootId !== null && boot !== bootId) {
+            bootId = boot;
+            lastId = 0;
+            addNote("— relay restarted —");
+            return;
+          }
+          bootId = boot;
+
+          const stick = nearBottom();
+          for (const msg of messages) {
+            addLine(msg);
+            lastId = msg.id;
+          }
+          if (messages.length) {
+            if (stick) scrollToBottom();
+            else jump.hidden = false;
+          }
+
+          setStatus(chat.children.length ? `connected · #${channel}` : `waiting for chat in #${channel}…`, "live");
+        } catch (err) {
+          if (myGen !== gen) return;
+          console.error("poll failed:", err);
+          setStatus("reconnecting…", "error");
+        } finally {
+          // setTimeout (not setInterval) so slow requests never pile up
+          if (again && myGen === gen) timer = setTimeout(() => poll(myGen), POLL_MS);
+        }
+      }
+
+      function start(name) {
+        name = name.trim().toLowerCase().replace(/^#/, "");
+        channel = name;
+        gen++;
+        clearTimeout(timer);
+        lastId = 0;
+        bootId = null;
+        chat.replaceChildren();
+        jump.hidden = true;
+        input.value = name;
+
+        // Keep the channel in the URL so the page can be bookmarked: /?channel=name
+        const url = new URL(location.href);
+        if (name) url.searchParams.set("channel", name);
+        else url.searchParams.delete("channel");
+        history.replaceState(null, "", url);
+        document.title = name ? `#${name} · chat` : "Chat";
+
+        empty.hidden = !!name;
+        if (name) {
+          setStatus("connecting…", "wait");
+          poll(gen);
+        } else {
+          setStatus("pick a channel", "");
+        }
+      }
+
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        start(input.value);
+      });
+      jump.addEventListener("click", scrollToBottom);
+      chat.addEventListener("scroll", () => { if (nearBottom()) jump.hidden = true; });
+
+      start(new URLSearchParams(location.search).get("channel") || "");
+    </script>
+  </body>
+</html>
