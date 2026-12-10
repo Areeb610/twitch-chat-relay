@@ -45,6 +45,29 @@ def split_message(text, emotes):
 
     return parts
 
+def hex_to_rgb(color): # #FF69B4
+    r = int(color[1:3], 16)
+    g = int(color[3:5], 16)
+    b = int(color[5:7], 16)
+    return r,g,b
+
+def brightness(r,g,b):
+    return (0.299*r  +  0.587*g  +  0.114*b)
+
+def make_readable(color):
+    if not color:
+        return ""
+    r,g,b = hex_to_rgb(color)
+    while brightness(r,g,b) < 100:
+        r = r + (255 - r) * 0.1
+        g = g + (255 - g) * 0.1
+        b = b + (255 - b) * 0.1
+    r = round(r)
+    g = round(g)
+    b = round(b)
+    return "#" + f"{r:02x}"+f"{g:02x}"+f"{b:02x}"
+
+
 
 print(split_message("hi Kappa lol", parse_emotes("25:3-7")))
 print(split_message("Kappa hi Kappa PogChamp", parse_emotes("25:0-4,9-13/88:15-22")))
@@ -62,3 +85,19 @@ print(parse_emotes("25:0-4,9-13/88:15-22"))
 print(parse_emotes(""))
 print(parse_emotes("emotesv2_abc123:0-4"))
 print(parse_emotes("25:12-16/88:0-7,18-25"))
+
+
+print(hex_to_rgb("#FF69B4"))   # (255, 105, 180)
+print(hex_to_rgb("#000000"))   # (0, 0, 0)
+print(hex_to_rgb("#0000FF"))   # (0, 0, 255)
+
+
+print(brightness(0, 0, 0))          # 0       black
+print(brightness(255, 255, 255))    # 255.0   white
+print(brightness(0, 0, 255))        # ~29     pure blue: very dark!
+print(brightness(*hex_to_rgb("#FF69B4")))   # ~158  pink: fine
+
+
+print(make_readable("#0000FF"))   # was 29 → lighter blue, roughly (86, 86, 255)
+print(make_readable("#000000"))   # black → grey
+print(make_readable("#FF69B4"))   # (255, 105, 180) — unchanged, already bright

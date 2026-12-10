@@ -186,6 +186,28 @@ def split_message(text, emotes):
 
     return parts
 
+def hex_to_rgb(color): # #FF69B4
+    r = int(color[1:3], 16)
+    g = int(color[3:5], 16)
+    b = int(color[5:7], 16)
+    return r,g,b
+
+def brightness(r,g,b):
+    return (0.299*r  +  0.587*g  +  0.114*b)
+
+def make_readable(color):
+    if not color:
+        return ""
+    r,g,b = hex_to_rgb(color)
+    while brightness(r,g,b) < 100:
+        r = r + (255 - r) * 0.1
+        g = g + (255 - g) * 0.1
+        b = b + (255 - b) * 0.1
+    r = round(r)
+    g = round(g)
+    b = round(b)
+    return "#" + f"{r:02x}"+f"{g:02x}"+f"{b:02x}"
+
 
 # ---------- the Twitch chat connection ----------
 
@@ -232,7 +254,11 @@ async def main():
                             result["parts"] = split_message(result["text"], parse_emotes(result["emotes"]))
                         except Exception as e:
                             print("emote parse failed:", e)
-                            result["parts"] = [{"type": "text", "text": result["text"]}]   
+                            result["parts"] = [{"type": "text", "text": result["text"]}]
+                        try:   
+                            result["color"] = make_readable(result["color"])
+                        except Exception:
+                            pass
                         room["messages"].append(result)
                         if len(room["messages"]) > 100:
                             room["messages"].pop(0)
