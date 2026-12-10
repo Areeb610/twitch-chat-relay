@@ -115,6 +115,11 @@
         top: -1px;
       }
       .name { font-weight: 700; }
+      .emote {
+        height: 28px;
+        vertical-align: middle;
+        margin: -4px 1px;
+      }
       .note {
         padding: 6px 14px;
         color: var(--muted);
@@ -241,7 +246,22 @@
         name.textContent = msg["display-name"];
 
         // textContent / append(string), never innerHTML: chat text is untrusted
-        line.append(name, ": " + msg.text);
+        line.append(name, ": ");
+        const parts = msg.parts || [{ type: "text", text: msg.text }];
+        for (const part of parts) {
+          if (part.type === "emote") {
+            const img = document.createElement("img");
+            img.className = "emote";
+            const base = `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(part.id)}/default/dark/`;
+            img.src = base + "1.0";
+            img.srcset = `${base}1.0 1x, ${base}2.0 2x`; // sharper on high-DPI screens
+            img.alt = part.name;   // shows the emote name if the image fails
+            img.title = part.name; // hover tooltip
+            line.appendChild(img);
+          } else {
+            line.append(part.text);
+          }
+        }
         chat.appendChild(line);
 
         while (chat.children.length > MAX_LINES) chat.firstChild.remove();

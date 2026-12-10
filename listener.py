@@ -105,13 +105,11 @@ async def join(channel):
         channels[channel]["last_seen"] = time.time()
         return
 
-    # Never send unchecked text to Twitch: a name like "x\r\nPART #y" would inject commands.
     if not CHANNEL_NAME.match(channel):
         raise ValueError("invalid channel name")
     if len(channels) >= MAX_CHANNELS:
         raise ValueError("relay is busy, try again later")
 
-    # Add it right away so a second request for the same channel doesn't join twice.
     channels[channel] = {"messages": [], "badges": {}, "last_seen": time.time()}
 
     if token is not None:
@@ -140,7 +138,7 @@ async def cleanup():
     while True:
         await asyncio.sleep(60)
         now = time.time()
-        for channel in list(channels):   # list() = a copy, because we delete while looping
+        for channel in list(channels):   
             room = channels.get(channel)
             if room is None or now - room["last_seen"] < IDLE_SECONDS:
                 continue
@@ -151,6 +149,42 @@ async def cleanup():
                     await current_ws.send(f"PART #{channel}")
                 except Exception:
                     pass
+
+def parse_emotes(emotes_tag):
+    emotes = []
+    if not emotes_tag:
+        return []
+    for slash_emote in emotes_tag.split("/"):
+        emote_id, positions = slash_emote.split(":")
+        for emote in positions.split(","):
+           start, end = emote.split("-")
+           emotes.append({
+            "id":emote_id, "start":int(start), "end": int(end)
+           })
+    return sorted(emotes, key=lambda e: e["start"])
+
+def split_message(text, emotes):
+    parts = []
+    pos = 0
+    for e in emotes:
+        # 1. text from the bookmark up to where this emote starts
+        before = text[pos:e["start"]]
+        if before:
+            parts.append({"type": "text", "text": before})
+
+        # 2. the emote itself (+1 because Twitch's end includes the last letter)
+        name = text[e["start"]:e["end"] + 1]
+        parts.append({"type": "emote", "id": e["id"], "name": name})
+
+        # 3. move the bookmark to just after this emote
+        pos = e["end"] + 1
+
+    # 4. whatever is left after the last emote
+    rest = text[pos:]
+    if rest:
+        parts.append({"type": "text", "text": rest})
+
+    return parts
 
 
 # ---------- the Twitch chat connection ----------
@@ -172,7 +206,7 @@ async def main():
                 async for frame in ws:
                     for line in frame.split("\r\n"):
                         if not line:
-                            continue  # skip empty strings left over from splitting
+                            continue  
                         if line.startswith("PING"):
                             await ws.send("PONG :tmi.twitch.tv")
                             continue
@@ -194,7 +228,11 @@ async def main():
                             elif badge in global_badges:      # then the global ones (mod, vip, prime...)
                                 badge_urls.append(global_badges[badge])
                         result["badge_urls"] = badge_urls
-
+                        try:
+                            result["parts"] = split_message(result["text"], parse_emotes(result["emotes"]))
+                        except Exception as e:
+                            print("emote parse failed:", e)
+                            result["parts"] = [{"type": "text", "text": result["text"]}]   
                         room["messages"].append(result)
                         if len(room["messages"]) > 100:
                             room["messages"].pop(0)
